@@ -18,6 +18,14 @@ export interface VoiceUiState {
   interim: string;
 }
 
+const STATE_PILL: Record<CoreState, string> = {
+  idle: 'Calm & ready',
+  listening: 'Listening to you',
+  thinking: 'Thinking',
+  responding: 'Speaking',
+  error: 'Needs attention',
+};
+
 const SUGGESTIONS = [
   { title: 'Who are you?', sub: 'Meet VICTUS' },
   { title: 'Who is Rahul Vaishnav?', sub: 'My stored profile' },
@@ -178,29 +186,51 @@ export default function ChatView({
           const el = e.currentTarget;
           stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
         }}>
-        <div className={`chat-stage ${empty ? 'chat-stage--empty' : 'chat-stage--active'}`}>
+        <motion.div
+          className={`chat-stage ${empty ? 'chat-stage--empty' : 'chat-stage--active'}`}
+          initial={{ opacity: 0, scale: 0.94, y: 12 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          transition={{ type: 'spring', stiffness: 120, damping: 20, mass: 0.9 }}
+        >
           <Suspense fallback={<DomFallbackOrb state={coreState} />}>
             <Core3D state={coreState} forceFallback={settings.forceFallbackCore} hero={empty} attentive={draft.trim().length > 0} />
           </Suspense>
           {empty && (
-            <div className="chat-welcome">
+            <motion.div className="chat-welcome"
+              initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.18, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}>
               <h1 className="chat-hello">Hello, Rahul</h1>
               <p className="chat-sub">How can I help you today?</p>
-            </div>
+            </motion.div>
           )}
-        </div>
+          <div className="orb-state-row" aria-live="polite">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={coreState}
+                className={`orb-state-pill orb-state-pill--${coreState}`}
+                initial={{ opacity: 0, y: 6, scale: 0.92 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.92 }}
+                transition={{ duration: 0.22, ease: 'easeOut' }}
+              >
+                <span className="orb-state-dot" aria-hidden />
+                {STATE_PILL[coreState]}
+              </motion.span>
+            </AnimatePresence>
+          </div>
+        </motion.div>
 
         <div className="chat-thread">
           <AnimatePresence initial={false}>
             {messages.map((m) => m.role === 'user' ? (
-              <motion.div key={m.id} initial={{ opacity: 0, y: 12, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.34, ease: 'easeOut' }} className="row-user">
+              <motion.div key={m.id} initial={{ opacity: 0, y: 16, scale: 0.96, filter: 'blur(4px)' }} animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }} transition={{ type: 'spring', stiffness: 320, damping: 28, mass: 0.7 }} className="row-user">
                 <div className="bubble-user">{m.text}</div>
                 <button type="button" className="msg-action msg-action--user" onClick={() => void copy(m.id, m.text)} aria-label="Copy message">
                   {copiedId === m.id ? <Check size={13} /> : <Copy size={13} />}
                 </button>
               </motion.div>
             ) : (
-              <motion.div key={m.id} initial={{ opacity: 0, y: 12, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.34, ease: 'easeOut' }} className="row-ai">
+              <motion.div key={m.id} initial={{ opacity: 0, y: 16, scale: 0.97, filter: 'blur(4px)' }} animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }} transition={{ type: 'spring', stiffness: 300, damping: 28, mass: 0.75 }} className="row-ai">
                 <div className={`ai-body ${m.kind === 'error' ? 'ai-body--error' : ''}`}>
                   <RichText text={m.text} />
                   {busy && m.id === lastAssistantId && m.text.trim() && <span className="stream-pulse" aria-hidden />}
@@ -267,10 +297,17 @@ export default function ChatView({
       <div className="composer-wrap">
         {empty && (
           <div className="suggestions" aria-label="Suggested prompts">
-            {SUGGESTIONS.map((s) => (
-              <button key={s.title} type="button" className="suggestion-card" onClick={() => onSend(s.title)} disabled={busy}>
+            {SUGGESTIONS.map((s, i) => (
+              <motion.button
+                key={s.title} type="button" className="suggestion-card"
+                onClick={() => onSend(s.title)} disabled={busy}
+                initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.3 + i * 0.08, duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                whileHover={busy ? undefined : { y: -3 }}
+                whileTap={busy ? undefined : { scale: 0.97 }}
+              >
                 <strong>{s.title}</strong><span>{s.sub}</span>
-              </button>
+              </motion.button>
             ))}
           </div>
         )}

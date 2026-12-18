@@ -1,23 +1,26 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import gsap from 'gsap';
 import type { CoreState } from '../types';
 import { DomFallbackOrb } from './CoreFallback';
 
-/* VICTUS 3D AI Orb — premium glossy orb assistant (no face, no body).
-   A smooth gradient sphere (deep blue -> violet -> sky) with a specular
-   highlight, fresnel glow rim, a white four-point star sparkle floating
-   at its heart (always camera-facing), and two translucent halo rings.
-   Intelligent behaviour, all state-driven and smoothly lerped:
-     idle       — slow float, gentle breathing scale, slow rotation
-     listening  — surface ripples + ring pulses react to the mic session
-     thinking   — hue cycles toward violet, sheen spins, rings counter-rotate
-     responding — speech-rhythm pulsing, star twinkles, glow brightens
-     error      — dimmed, desaturated rose tint
-   Plus the companion wander system (drift / edge-peek / hide / flip / spin
-   inside its stage only), tap reaction (hop + star burst), attentive tilt
-   while you type, and pointer parallax. Hero (empty chat) always glides
-   back to the designated center. One context, capped DPR, DOM fallback. */
+/* VICTUS 3D AI companion — a glossy gradient "head" (deep blue -> violet ->
+   sky) with a dark glass visor, expressive glowing eyes and mouth, a star
+   emblem on its forehead, floating hands, an antenna and a satellite
+   buddy orb. All core logic stays in App/engine/voice; this component is
+   purely presentational and driven by the existing CoreState + hero /
+   attentive flags.
+   Behaviour, all state-driven and smoothly lerped:
+     idle       — GSAP roaming: glides around the whole stage, leans into
+                  travel, blinks, looks at the pointer, periodic tricks
+     listening  — drifts upstage, eyes widen and track you, hands cup up
+     thinking   — glides aside, eyes glance up-left and narrow, hand to chin
+     responding — centres, mouth talks in speech rhythm, happy bounce
+     error      — sinks, dims to a rose tint, flat mouth
+   GSAP animates plain proxy objects (roam position / lean / blink / tap
+   hop) and useFrame applies them to the 3D groups — no React re-renders,
+   comp-friendly. One context, capped DPR, DOM fallback. */
 
 const STATE_STYLE: Record<CoreState, { label: string; energy: number; glow: number; hue: number; spin: number; rose: number }> = {
   idle: { label: 'Idle — calm', energy: 0.25, glow: 0.85, hue: 0, spin: 0.15, rose: 0 },
@@ -147,6 +150,19 @@ function Orb({ state, reduced, hero, attentive }: { state: CoreState; reduced: b
   const ringMat1 = useRef<THREE.MeshBasicMaterial>(null!);
   const ringMat2 = useRef<THREE.MeshBasicMaterial>(null!);
   const star = useRef<THREE.Mesh>(null!);
+  const face = useRef<THREE.Group>(null!);
+  const eyeL = useRef<THREE.Mesh>(null!);
+  const eyeR = useRef<THREE.Mesh>(null!);
+  const eyeMatL = useRef<THREE.MeshBasicMaterial>(null!);
+  const eyeMatR = useRef<THREE.MeshBasicMaterial>(null!);
+  const mouth = useRef<THREE.Mesh>(null!);
+  const mouthMat = useRef<THREE.MeshBasicMaterial>(null!);
+  const cheekL = useRef<THREE.Mesh>(null!);
+  const cheekR = useRef<THREE.Mesh>(null!);
+  const handL = useRef<THREE.Mesh>(null!);
+  const handR = useRef<THREE.Mesh>(null!);
+  const satellite = useRef<THREE.Group>(null!);
+  const antenna = useRef<THREE.Group>(null!);
   const coreMat = useRef<THREE.ShaderMaterial>(null!);
   const shellMat = useRef<THREE.ShaderMaterial>(null!);
   const farStarsRef = useRef<THREE.Points>(null!);
@@ -157,6 +173,18 @@ function Orb({ state, reduced, hero, attentive }: { state: CoreState; reduced: b
   });
   const wanderX = useRef(0);
   const wanderY = useRef(-0.15);
+  /* GSAP-driven proxies (tweened, then applied in useFrame) */
+  const roamPos = useRef({ x: 0, y: -0.15 });
+  const roamVel = useRef({ x: 0, y: 0 });
+  const blink = useRef({ v: 0 });
+  const tapHop = useRef({ v: 0 });
+  const roamTween = useRef<gsap.core.Tween | null>(null);
+  const roamCall = useRef<gsap.core.Tween | null>(null);
+  const roamRun = useRef(0);
+  const boundsRef = useRef({ w: 5, h: 3.4 });
+  const mouthCur = useRef({ x: 1, y: 0.8 });
+  const leanCur = useRef(0);
+  const eyeLook = useRef({ x: 0, y: 0 });
   const yawCur = useRef(0);
   const tapPending = useRef(false);
   const tapStart = useRef(-10);
@@ -236,8 +264,84 @@ function Orb({ state, reduced, hero, attentive }: { state: CoreState; reduced: b
     uniforms.uTime.value = 0;
   }, [starGeometry, softTex, dust, farStars, uniforms]);
 
+  /* ---- GSAP: blink loop (drives blink.v, applied to eyes in useFrame) ---- */
+  useEffect(() => {
+    if (reduced) { blink.current.v = 0; return; }
+    let alive = true;
+    let call: gsap.core.Tween;
+    const cycle = () => {
+      if (!alive) return;
+      gsap.to(blink.current, {
+        v: 1, duration: 0.07, ease: 'power1.in', yoyo: true, repeat: 1,
+        onComplete: () => { if (alive) call = gsap.delayedCall(2.1 + Math.random() * 3.2, cycle); },
+      });
+    };
+    call = gsap.delayedCall(1.4 + Math.random() * 2, cycle);
+    return () => { alive = false; call?.kill(); gsap.killTweensOf(blink.current); };
+  }, [reduced]);
+
+  /* ---- GSAP: roaming + state anchors. Tweens roamPos; useFrame reads it.
+     Idle (not typing): endless glide to random points across the visible
+     stage, leaning into travel. Typing/listening/thinking/responding/
+     error: tween to a state anchor and stay purposeful. ---- */
+  useEffect(() => {
+    const run = ++roamRun.current;
+    roamTween.current?.kill();
+    roamCall.current?.kill();
+    const BASE_Y = -0.15;
+    const bounds = () => {
+      const { w, h } = boundsRef.current;
+      return {
+        xMax: Math.max(0, w / 2 - 1.45),
+        yMax: Math.max(0.12, h / 2 - 1.3),
+      };
+    };
+    const glideTo = (x: number, y: number, dur: number, ease = 'power2.inOut', onDone?: () => void) => {
+      const from = { x: roamPos.current.x, y: roamPos.current.y };
+      roamTween.current = gsap.to(roamPos.current, {
+        x, y, duration: dur, ease,
+        onUpdate: () => {
+          roamVel.current.x = roamPos.current.x - from.x;
+          roamVel.current.y = roamPos.current.y - from.y;
+          from.x = roamPos.current.x; from.y = roamPos.current.y;
+        },
+        onComplete: () => { roamVel.current.x = 0; roamVel.current.y = 0; onDone?.(); },
+      });
+      return roamTween.current;
+    };
+    if (reduced) { glideTo(0, BASE_Y, 0.01); return; }
+    if (state !== 'idle' || attentive) {
+      const { xMax } = bounds();
+      const anchor = state === 'listening'
+        ? { x: xMax * 0.12, y: BASE_Y + 0.22 }
+        : state === 'thinking'
+          ? { x: -xMax * 0.38, y: BASE_Y + 0.3 }
+          : state === 'responding'
+            ? { x: 0, y: BASE_Y + 0.1 }
+            : state === 'error'
+              ? { x: 0, y: BASE_Y - 0.28 }
+              : { x: xMax * 0.15, y: BASE_Y + 0.34 }; // attentive idle: perk upstage
+      glideTo(anchor.x, anchor.y, state === 'error' ? 0.55 : 0.95, 'power3.out');
+      return;
+    }
+    const step = () => {
+      if (roamRun.current !== run) return;
+      const { xMax, yMax } = bounds();
+      const tx = (Math.random() * 2 - 1) * xMax;
+      const ty = BASE_Y + (Math.random() * 2 - 1) * yMax * (hero ? 1 : 0.72);
+      const dist = Math.hypot(tx - roamPos.current.x, ty - roamPos.current.y);
+      glideTo(tx, ty, Math.min(3.4, Math.max(1.5, dist * 0.85)), 'power2.inOut', () => {
+        if (roamRun.current !== run) return;
+        roamCall.current = gsap.delayedCall(0.7 + Math.random() * 2.4, step);
+      });
+    };
+    roamCall.current = gsap.delayedCall(0.25, step);
+    return () => { roamTween.current?.kill(); roamCall.current?.kill(); };
+  }, [state, hero, attentive, reduced]);
+
   useFrame((st, delta) => {
     if (document.visibilityState !== 'visible') return;
+    boundsRef.current = { w: st.viewport.width, h: st.viewport.height };
     const t = st.clock.elapsedTime;
     if (!reduced) flow.current += delta * (0.35 + cur.current.spin * 0.35);
     const ft = flow.current;
@@ -254,24 +358,22 @@ function Orb({ state, reduced, hero, attentive }: { state: CoreState; reduced: b
     const tapP = reduced ? 1 : Math.min(1, Math.max(0, (t - tapStart.current) / 1.1));
     const tapEnv = tapP < 1 ? Math.sin(tapP * Math.PI) : 0;
 
-    /* --- in-place tricks (idle only): flip / spin / bobble / star twirl.
-       NO left-right travel and NO sinking — the orb stays centered and
-       performs where it stands; hero/active states just stay calm. --- */
+    /* --- in-place tricks (idle only): flip / spin / bobble / star twirl,
+       layered on top of the GSAP roam position (glide + trick = alive). --- */
     const w = wander.current;
     const BASE_Y = -0.15;
-    if (!reduced && !hero && state === 'idle' && t >= w.nextAt) {
+    if (!reduced && state === 'idle' && t >= w.nextAt) {
       const r = Math.random();
       w.modeStart = t;
-      w.targetX = 0; w.targetY = BASE_Y;
       if (r < 0.3) { w.mode = 'flip'; w.modeDur = 0.95; w.flipDir = Math.random() < 0.5 ? -1 : 1; }
       else if (r < 0.55) { w.mode = 'spin'; w.modeDur = 1.15; w.spinDir = Math.random() < 0.5 ? -1 : 1; }
       else if (r < 0.8) { w.mode = 'bobble'; w.modeDur = 1.1; }
       else { w.mode = 'twirl'; w.modeDur = 1.4; }
-      w.nextAt = t + w.modeDur + 3 + Math.random() * 5;
+      w.nextAt = t + w.modeDur + 4 + Math.random() * 6;
     }
-    if (hero || state !== 'idle') { w.targetX = 0; w.targetY = BASE_Y; }
-    wanderX.current += (w.targetX - wanderX.current) * Math.min(1, delta * 2.0);
-    wanderY.current += (w.targetY - wanderY.current) * Math.min(1, delta * 2.4);
+    /* GSAP owns the roam position; copy it in (already smoothly tweened). */
+    wanderX.current = roamPos.current.x;
+    wanderY.current = roamPos.current.y;
     let hopY = 0; let flipZ = 0; let spinExtra = 0; let peekEnv = 0; let twirlExtra = 0; let ringFlare = 0;
     if (!reduced && w.mode !== 'idle') {
       const p = Math.min(1, (t - w.modeStart) / w.modeDur);
@@ -299,7 +401,7 @@ function Orb({ state, reduced, hero, attentive }: { state: CoreState; reduced: b
     orbMesh.current.rotation.y = ft * 0.35;
     star.current.rotation.z = 0; // billboarded below; slow spin applied via quaternion
     const starPulse = 1 + (reduced ? 0 : Math.sin(ft * 3) * 0.07) + tapEnv * 0.35 + (state === 'listening' ? Math.sin(ft * 6) * 0.06 : 0);
-    star.current.scale.setScalar(starPulse);
+    star.current.scale.setScalar(starPulse * 0.62);
 
     /* rings: slow counter-rotation with gentle tilt sway, listening pulse, twirl flare */
     const ringPulse = (state === 'listening' && !reduced ? 1 + Math.sin(ft * 5) * 0.045 : 1 + (reduced ? 0 : Math.sin(ft * 1.4) * 0.015)) + ringFlare;
@@ -332,10 +434,76 @@ function Orb({ state, reduced, hero, attentive }: { state: CoreState; reduced: b
     tmpQ2.current.setFromAxisAngle(Z_AXIS.current, ft * 0.25 + twirlExtra + tapEnv * 2.2);
     star.current.quaternion.copy(tmpQ.current).multiply(st.camera.quaternion).multiply(tmpQ2.current);
 
-    /* root: wander x/y + hop/flip tricks + whisper parallax + attentive tilt */
+    /* --- face: eyes look/track/blink, mouth talks, cheeks blush --- */
+    {
+      const lookTx = state === 'thinking'
+        ? -0.055 + Math.sin(ft * 0.9) * 0.02
+        : state === 'listening' || state === 'idle'
+          ? st.pointer.x * 0.07
+          : 0;
+      const lookTy = state === 'thinking'
+        ? 0.055
+        : state === 'listening' || state === 'idle'
+          ? -st.pointer.y * 0.045
+          : 0.01;
+      const lk = Math.min(1, delta * 7);
+      eyeLook.current.x += (lookTx - eyeLook.current.x) * lk;
+      eyeLook.current.y += (lookTy - eyeLook.current.y) * lk;
+      if (face.current) face.current.position.set(eyeLook.current.x, 0.02 + eyeLook.current.y, 0);
+      const blinkF = 1 - blink.current.v * 0.92;
+      const widen = state === 'listening' ? 1.28 : state === 'thinking' ? 0.72 : state === 'responding' ? 0.85 : 1;
+      const eyeSY = 1.5 * widen * blinkF;
+      if (eyeL.current) eyeL.current.scale.set(0.72 * widen, eyeSY, 0.4);
+      if (eyeR.current) eyeR.current.scale.set(0.72 * widen, eyeSY, 0.4);
+      const eyeCol = new THREE.Color('#e0f2fe').lerp(new THREE.Color('#fda4af'), c.rose);
+      if (eyeMatL.current) eyeMatL.current.color.copy(eyeCol);
+      if (eyeMatR.current) eyeMatR.current.color.copy(eyeCol);
+      /* mouth: smile idle, talk when responding, small o listening, flat thinking/error */
+      let mTx = 1; let mTy = 0.8;
+      if (state === 'responding' && !reduced) {
+        const talk = 0.5 + 0.5 * Math.sin(ft * 13) * Math.sin(ft * 3.7 + 1);
+        mTy = 0.35 + talk * 1.05; mTx = 1 + talk * 0.12;
+      } else if (state === 'listening') { mTx = 0.55; mTy = 0.55; }
+      else if (state === 'thinking' || state === 'error') { mTx = 0.72; mTy = 0.22; }
+      const mk = Math.min(1, delta * 10);
+      mouthCur.current.x += (mTx - mouthCur.current.x) * mk;
+      mouthCur.current.y += (mTy - mouthCur.current.y) * mk;
+      if (mouth.current) mouth.current.scale.set(mouthCur.current.x, mouthCur.current.y, 1);
+      if (mouthMat.current) mouthMat.current.color.copy(eyeCol);
+      const blush = state === 'responding' ? 1 + Math.sin(ft * 6) * 0.18 : 1;
+      if (cheekL.current) cheekL.current.scale.setScalar(blush);
+      if (cheekR.current) cheekR.current.scale.setScalar(blush);
+    }
+
+    /* --- body language: floating hands, antenna sway, satellite buddy --- */
+    {
+      const bobSpeed = state === 'responding' ? 3.2 : 2;
+      const waveY = Math.sin(Math.min(1, tapHop.current.v) * Math.PI) * 0.55;
+      const thinkX = state === 'thinking' ? 0.42 : 0; // right hand to chin
+      const cupY = state === 'listening' ? 0.34 : 0;
+      const lTarget = { x: -1.22, y: -0.42 + Math.sin(ft * bobSpeed) * 0.07 + cupY * 0.6, z: 0.18 };
+      const rTarget = {
+        x: 1.22 - thinkX - waveY * 0.15,
+        y: -0.42 + Math.sin(ft * bobSpeed + 2.1) * 0.07 + cupY + (state === 'thinking' ? 0.52 : 0) + waveY,
+        z: 0.28 + waveY * 0.2,
+      };
+      const hk = Math.min(1, delta * 6);
+      if (handL.current) handL.current.position.lerp(new THREE.Vector3(lTarget.x, lTarget.y, lTarget.z), hk);
+      if (handR.current) handR.current.position.lerp(new THREE.Vector3(rTarget.x, rTarget.y, rTarget.z), hk);
+      if (antenna.current) antenna.current.rotation.z = -0.32 + (reduced ? 0 : Math.sin(ft * 1.7) * 0.1) + Math.max(-0.2, Math.min(0.2, roamVel.current.x * -3));
+      if (satellite.current) {
+        const a = ft * (0.5 + c.energy * 0.35);
+        satellite.current.position.set(Math.cos(a) * 1.62, 0.52 + Math.sin(a * 1.6) * 0.3, Math.sin(a) * 0.55);
+        satellite.current.rotation.y = -a;
+      }
+    }
+
+    /* root: GSAP roam x/y + hop/flip tricks + lean into travel + parallax */
+    const tapHopY = Math.sin(Math.min(1, tapHop.current.v) * Math.PI) * 0.32;
+    leanCur.current += ((reduced ? 0 : Math.max(-0.2, Math.min(0.2, roamVel.current.x * -4))) - leanCur.current) * Math.min(1, delta * 5);
     root.current.position.x = wanderX.current;
-    root.current.position.y = wanderY.current + hopY + tapEnv * 0.16 + (reduced ? 0 : Math.sin(ft * 1.3) * 0.02);
-    root.current.rotation.z = flipZ + peekEnv * w.peekDir * 0.05;
+    root.current.position.y = wanderY.current + hopY + tapEnv * 0.16 + tapHopY + (reduced ? 0 : Math.sin(ft * 1.3) * 0.02);
+    root.current.rotation.z = flipZ + peekEnv * w.peekDir * 0.05 + leanCur.current;
     yawCur.current += ((reduced ? 0 : st.pointer.x * 0.06) - yawCur.current) * Math.min(1, delta * 3);
     root.current.rotation.y = yawCur.current + spinExtra;
     const lean = state === 'listening' ? 0.045 : state === 'thinking' ? 0.02 : 0;
@@ -346,7 +514,14 @@ function Orb({ state, reduced, hero, attentive }: { state: CoreState; reduced: b
   });
 
   return (
-    <group ref={root} position={[0, -0.15, 0]} onPointerDown={(e) => { e.stopPropagation(); tapPending.current = true; }}>
+    <group ref={root} position={[0, -0.15, 0]} onPointerDown={(e) => {
+      e.stopPropagation();
+      tapPending.current = true;
+      /* GSAP tap hop — the satellite buddy does a delighted loop too */
+      gsap.killTweensOf(tapHop.current);
+      tapHop.current.v = 0;
+      gsap.to(tapHop.current, { v: 1, duration: 0.85, ease: 'power2.out' });
+    }}>
       {/* soft ground shadow disc */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.06, 0]}>
         <circleGeometry args={[0.62, 48]} />
@@ -379,10 +554,72 @@ function Orb({ state, reduced, hero, attentive }: { state: CoreState; reduced: b
           transparent depthWrite={false} blending={THREE.AdditiveBlending} side={THREE.FrontSide} />
       </mesh>
 
-      {/* white star sparkle at the heart (billboarded to camera each frame) */}
-      <mesh ref={star} geometry={starGeometry} position={[0, 0, 1.04]}>
+      {/* glass visor + expressive face (eyes look/blink, mouth talks) */}
+      <mesh position={[0, 0.02, 0.72]} scale={[0.68, 0.54, 0.36]}>
+        <sphereGeometry args={[1, 48, 48]} />
+        <meshStandardMaterial color="#040613" metalness={0.35} roughness={0.14} transparent opacity={0.88} />
+      </mesh>
+      <group ref={face} position={[0, 0.02, 0]}>
+        <mesh ref={eyeL} position={[-0.27, 0.16, 1.06]}>
+          <sphereGeometry args={[0.095, 24, 24]} />
+          <meshBasicMaterial ref={eyeMatL} color="#e0f2fe" transparent opacity={0.98} depthWrite={false} />
+        </mesh>
+        <mesh ref={eyeR} position={[0.27, 0.16, 1.06]}>
+          <sphereGeometry args={[0.095, 24, 24]} />
+          <meshBasicMaterial ref={eyeMatR} color="#e0f2fe" transparent opacity={0.98} depthWrite={false} />
+        </mesh>
+        <mesh ref={mouth} position={[0, -0.1, 1.1]} rotation={[0, 0, Math.PI]}>
+          <torusGeometry args={[0.17, 0.03, 8, 28, Math.PI]} />
+          <meshBasicMaterial ref={mouthMat} color="#e0f2fe" transparent opacity={0.95} depthWrite={false} />
+        </mesh>
+        <mesh ref={cheekL} position={[-0.45, -0.04, 1.0]} scale={[1, 0.65, 0.3]}>
+          <sphereGeometry args={[0.075, 20, 20]} />
+          <meshBasicMaterial color="#f9a8d4" transparent opacity={0.5} depthWrite={false} />
+        </mesh>
+        <mesh ref={cheekR} position={[0.45, -0.04, 1.0]} scale={[1, 0.65, 0.3]}>
+          <sphereGeometry args={[0.075, 20, 20]} />
+          <meshBasicMaterial color="#f9a8d4" transparent opacity={0.5} depthWrite={false} />
+        </mesh>
+      </group>
+
+      {/* white star emblem between the eyes (billboarded to camera) */}
+      <mesh ref={star} geometry={starGeometry} position={[0, 0.4, 1.14]}>
         <meshBasicMaterial color="#ffffff" transparent opacity={0.96} depthWrite={false} />
       </mesh>
+
+      {/* antenna with glowing tip */}
+      <group ref={antenna} position={[0.38, 0.92, 0]} rotation={[0, 0, -0.32]}>
+        <mesh position={[0, 0.16, 0]}>
+          <cylinderGeometry args={[0.022, 0.03, 0.34, 12]} />
+          <meshStandardMaterial color="#a5b4fc" metalness={0.6} roughness={0.3} />
+        </mesh>
+        <mesh position={[0, 0.38, 0]}>
+          <sphereGeometry args={[0.07, 20, 20]} />
+          <meshBasicMaterial color="#7dd3fc" />
+        </mesh>
+      </group>
+
+      {/* floating hands — body language lives here */}
+      <mesh ref={handL} position={[-1.22, -0.42, 0.18]}>
+        <sphereGeometry args={[0.17, 28, 28]} />
+        <meshStandardMaterial color="#312e81" emissive="#6366f1" emissiveIntensity={0.55} roughness={0.25} metalness={0.2} />
+      </mesh>
+      <mesh ref={handR} position={[1.22, -0.42, 0.28]}>
+        <sphereGeometry args={[0.17, 28, 28]} />
+        <meshStandardMaterial color="#312e81" emissive="#6366f1" emissiveIntensity={0.55} roughness={0.25} metalness={0.2} />
+      </mesh>
+
+      {/* satellite buddy mini-orb with its own halo ring */}
+      <group ref={satellite} position={[1.62, 0.52, 0]}>
+        <mesh>
+          <sphereGeometry args={[0.11, 24, 24]} />
+          <meshStandardMaterial color="#1e1b4b" emissive="#818cf8" emissiveIntensity={0.9} roughness={0.2} />
+        </mesh>
+        <mesh rotation={[Math.PI / 2.4, 0.4, 0]}>
+          <torusGeometry args={[0.19, 0.016, 8, 40]} />
+          <meshBasicMaterial color="#93c5fd" transparent opacity={0.75} depthWrite={false} />
+        </mesh>
+      </group>
 
       <points geometry={dust}>
         <pointsMaterial color="#93c5fd" size={0.022} map={softTex} transparent opacity={0.35} sizeAttenuation depthWrite={false} />
@@ -415,7 +652,7 @@ export default function Core3D({ state, forceFallback, hero = false, attentive =
     <div className="core3d-wrap" role="img" aria-label={`VICTUS 3D orb — ${STATE_STYLE[state].label}`} style={{ isolation: 'isolate' }}>
       <Canvas
         dpr={[1, 1.75]}
-        camera={{ position: [0, 0.45, 3.9], fov: 40 }}
+        camera={{ position: [0, 0.45, 4.7], fov: 40 }}
         gl={{ powerPreference: 'high-performance', antialias: true, alpha: true, failIfMajorPerformanceCaveat: true }}
         onCreated={({ gl }) => {
           gl.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); setUseFallback(true); });
