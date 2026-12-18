@@ -1,0 +1,44 @@
+/* VICTUS semantic tokens — generated from tokens.json (build-design-system skill).
+   Components reference these roles only; never raw palette values.
+   REDESIGN 6: the one-screen cinematic identity forces its blue/violet
+   palette inside .victus-screen (index.css); these defaults remain for
+   any surface rendered outside that subtree. */
+:root {
+  --color-bg: #080808;
+  --color-surface: #101010;
+  --color-surface-raised: #161616;
+  --color-border: rgba(255, 255, 255, 0.12);
+  --color-border-strong: rgba(255, 255, 255, 0.2);
+  --color-text: #ffffff;
+  --color-text-muted: #a1a1aa;
+  --color-text-faint: #71717a;
+  --color-accent: #e5e5e5;
+  --color-accent-soft: #d4d4d8;
+  --color-warning: #fbbf24;
+  --color-danger: #fb7185;
+  --color-focus: #ffffff;
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.5rem;
+  --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace;
+}
+
+/* Light theme — indigo-tinted premium surfaces matching the orb (REDESIGN 12). */
+:root[data-theme="light"] {
+  --color-bg: #f4f6fb;
+  --color-surface: #ffffff;
+  --color-surface-raised: #e9ecf7;
+  --color-border: rgba(67, 56, 202, 0.14);
+  --color-border-strong: rgba(67, 56, 202, 0.28);
+  --color-text: #171a29;
+  --color-text-muted: #5b6178;
+  --color-text-faint: #8a90a8;
+  --color-accent: #4f46e5;
+  --color-accent-soft: #2563eb;
+  --color-warning: #d97706;
+  --color-danger: #e11d48;
+  --color-focus: #4f46e5;
+}

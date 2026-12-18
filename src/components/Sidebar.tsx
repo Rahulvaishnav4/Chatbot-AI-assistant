@@ -1,0 +1,194 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  Sparkles, SquarePen, Search, Mic, ImagePlus, Clapperboard,
+  Settings as SettingsIcon, Trash2, Pencil, Check, X, PanelLeft,
+} from 'lucide-react';
+import type { Conversation } from '../types';
+
+/* Primary navigation stays minimal (ChatGPT-style): branding, New Chat,
+   search, recent chats, Profile, Settings. Secondary surfaces (Memory,
+   Graph, Library, Tools, MCP, Skills) remain fully functional and reachable
+   from Settings → Privacy & Data → Data Management. */
+export type MainSection =
+  | 'chat' | 'library' | 'skills' | 'mcp' | 'tools' | 'memory' | 'graph' | 'settings' | 'profile'
+  | 'voice' | 'image' | 'video';
+
+function groupLabel(at: number): string {
+  const now = new Date();
+  const d = new Date(at);
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const day = 86400000;
+  const diff = Math.round((startOf(now) - startOf(d)) / day);
+  if (diff <= 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  if (diff <= 7) return 'Previous 7 Days';
+  return 'Older';
+}
+const GROUP_ORDER = ['Today', 'Yesterday', 'Previous 7 Days', 'Older'];
+
+export default function Sidebar({
+  section, onSection, conversations, activeId, onSelect, onNewChat, onRename, onDeleteRequest,
+  collapsed, onToggleCollapse, mobileOpen, onCloseMobile,
+}: {
+  section: MainSection;
+  onSection: (s: MainSection) => void;
+  conversations: Conversation[];
+  activeId: string | null;
+  onSelect: (id: string) => void;
+  onNewChat: () => void;
+  onRename: (id: string, title: string) => void;
+  onDeleteRequest: (c: Conversation) => void;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const renameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { if (renamingId) renameInputRef.current?.select(); }, [renamingId]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const sorted = conversations.filter((c) => c.messages.length > 0).sort((a, b) => b.updatedAt - a.updatedAt);
+    if (!q) return sorted;
+    return sorted.filter((c) =>
+      c.title.toLowerCase().includes(q) || c.messages.some((m) => m.text.toLowerCase().includes(q)));
+  }, [conversations, query]);
+
+  const groups = useMemo(() => {
+    const map = new Map<string, Conversation[]>();
+    filtered.forEach((c) => {
+      const g = groupLabel(c.updatedAt);
+      map.set(g, [...(map.get(g) ?? []), c]);
+    });
+    return GROUP_ORDER.filter((g) => map.has(g)).map((g) => ({ label: g, items: map.get(g)! }));
+  }, [filtered]);
+
+  const commitRename = (id: string) => {
+    const t = renameDraft.trim();
+    if (t) onRename(id, t.slice(0, 80));
+    setRenamingId(null);
+  };
+
+  const pick = (s: MainSection) => { onSection(s); onCloseMobile(); };
+  const selectConv = (id: string) => { onSelect(id); onCloseMobile(); };
+
+  return (
+    <>
+      <AnimatePresence>
+        {mobileOpen && (
+          <motion.div className="sidebar-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }} onClick={onCloseMobile} aria-hidden />
+        )}
+      </AnimatePresence>
+      <aside
+        className={`sidebar ${collapsed ? 'sidebar--collapsed' : ''} ${mobileOpen ? 'sidebar--mobile-open' : ''}`}
+        aria-label="VICTUS navigation"
+      >
+        <div className="sidebar-brand">
+          <span className="brand-mark brand-mark--sm" aria-hidden><Sparkles size={16} /></span>
+          <span className="sidebar-brand-name">VICTUS</span>
+          <button type="button" className="icon-btn sidebar-collapse-btn" onClick={onToggleCollapse}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand' : 'Collapse'}>
+            <PanelLeft size={16} />
+          </button>
+          <button type="button" className="icon-btn sidebar-close-mobile" onClick={onCloseMobile} aria-label="Close navigation">
+            <X size={17} />
+          </button>
+        </div>
+
+        <div className="sidebar-body">
+          <button type="button" className="sidebar-newchat" onClick={() => { onNewChat(); onCloseMobile(); }}>
+            <SquarePen size={17} aria-hidden />
+            <span className="sidebar-label">New Chat</span>
+            <kbd className="sidebar-kbd" aria-hidden>Ctrl+Shift+O</kbd>
+          </button>
+
+          <nav className="sidebar-nav" aria-label="Assistant tools">
+            <button type="button" className={`sidebar-nav-item ${section === 'voice' ? 'sidebar-nav-item--active' : ''}`}
+              onClick={() => pick('voice')} aria-current={section === 'voice' ? 'page' : undefined} title="Voice Assistant">
+              <Mic size={17} aria-hidden /><span className="sidebar-label">Voice Assistant</span>
+            </button>
+            <button type="button" className={`sidebar-nav-item ${section === 'image' ? 'sidebar-nav-item--active' : ''}`}
+              onClick={() => pick('image')} aria-current={section === 'image' ? 'page' : undefined} title="Image Studio">
+              <ImagePlus size={17} aria-hidden /><span className="sidebar-label">Image Studio</span>
+            </button>
+            <button type="button" className={`sidebar-nav-item ${section === 'video' ? 'sidebar-nav-item--active' : ''}`}
+              onClick={() => pick('video')} aria-current={section === 'video' ? 'page' : undefined} title="Video Studio">
+              <Clapperboard size={17} aria-hidden /><span className="sidebar-label">Video Studio</span>
+            </button>
+          </nav>
+
+          {!collapsed && (
+            <div className="sidebar-search">
+              <Search size={15} aria-hidden />
+              <label className="visually-hidden" htmlFor="conv-search">Search chats</label>
+              <input id="conv-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats" />
+              {query && (
+                <button type="button" className="mini-btn" onClick={() => setQuery('')} aria-label="Clear search"><X size={13} /></button>
+              )}
+            </div>
+          )}
+
+          {!collapsed && (
+            <div className="sidebar-convs" aria-label="Recent conversations">
+              {filtered.length === 0 ? (
+                <p className="sidebar-empty">{query ? 'No conversations match your search.' : 'No conversations yet — start a new chat.'}</p>
+              ) : groups.map((g) => (
+                <div key={g.label} className="sidebar-group">
+                  <p className="sidebar-group-label">{g.label}</p>
+                  <ul className="sidebar-conv-list">
+                    {g.items.map((c) => (
+                      <li key={c.id} className={`sidebar-conv ${c.id === activeId && section === 'chat' ? 'sidebar-conv--active' : ''}`}>
+                        {renamingId === c.id ? (
+                          <form className="conv-rename-form" onSubmit={(e) => { e.preventDefault(); commitRename(c.id); }}>
+                            <label className="visually-hidden" htmlFor={`rename-${c.id}`}>Rename conversation</label>
+                            <input id={`rename-${c.id}`} ref={renameInputRef} value={renameDraft} onChange={(e) => setRenameDraft(e.target.value)}
+                              onBlur={() => commitRename(c.id)} autoFocus />
+                            <button type="submit" className="mini-btn" aria-label="Save title"><Check size={14} /></button>
+                          </form>
+                        ) : (
+                          <>
+                            <button type="button" className="sidebar-conv-main" onClick={() => selectConv(c.id)}
+                              aria-current={c.id === activeId && section === 'chat' ? 'true' : undefined} title={c.title}>
+                              <span className="sidebar-conv-title">{c.title}</span>
+                            </button>
+                            <span className="sidebar-conv-actions">
+                              <button type="button" className="mini-btn" aria-label={`Rename conversation ${c.title}`}
+                                onClick={() => { setRenamingId(c.id); setRenameDraft(c.title); }}>
+                                <Pencil size={13} />
+                              </button>
+                              <button type="button" className="mini-btn mini-btn--danger" aria-label={`Delete conversation ${c.title}`}
+                                onClick={() => onDeleteRequest(c)}>
+                                <Trash2 size={13} />
+                              </button>
+                            </span>
+                          </>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="sidebar-foot">
+          <button type="button" className={`sidebar-nav-item ${section === 'profile' ? 'sidebar-nav-item--active' : ''}`}
+            onClick={() => pick('profile')} aria-current={section === 'profile' ? 'page' : undefined} title="Profile">
+            <span className="sidebar-avatar" aria-hidden>RV</span><span className="sidebar-label">Profile</span>
+          </button>
+          <button type="button" className={`sidebar-nav-item ${section === 'settings' ? 'sidebar-nav-item--active' : ''}`}
+            onClick={() => pick('settings')} aria-current={section === 'settings' ? 'page' : undefined} title="Settings">
+            <SettingsIcon size={17} /><span className="sidebar-label">Settings</span>
+          </button>
+        </div>
+      </aside>
+    </>
+  );
+}
