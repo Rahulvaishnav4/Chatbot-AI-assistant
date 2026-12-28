@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'rea
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Mic, MicOff, SendHorizontal, Square, Volume2, Paperclip,
-  Copy, Check, RotateCcw, Sparkles,
+  Copy, Check, RotateCcw, Sparkles, ThumbsUp, ThumbsDown, ArrowRight, Siren,
 } from 'lucide-react';
 import type { ChatMessage, CoreState, Settings } from '../types';
 import { DomFallbackOrb } from './CoreFallback';
@@ -27,10 +27,10 @@ const STATE_PILL: Record<CoreState, string> = {
 };
 
 const SUGGESTIONS = [
-  { title: 'Who are you?', sub: 'Meet VICTUS' },
-  { title: 'Who is Rahul Vaishnav?', sub: 'My stored profile' },
-  { title: 'What projects am I working on?', sub: 'From memory' },
-  { title: 'Explain recursion in my preferred style', sub: 'Simple Hinglish' },
+  { title: 'Mere pet mein dard ho raha hai', sub: 'Answer a few questions' },
+  { title: 'Which doctors are available today?', sub: 'Timings & fees' },
+  { title: 'How many ICU beds are free?', sub: 'Live bed availability' },
+  { title: 'What is the consultation fee of Dr. Sharma?', sub: 'Hospital charges' },
 ];
 
 /* ------------------------- tiny Markdown + highlight ------------------------- */
@@ -108,6 +108,7 @@ function RichText({ text }: { text: string }) {
 export default function ChatView({
   messages, onSend, coreState, settings, voice, onToggleListen, onInterruptSpeech,
   onAttachText, busy, onStop, onRegenerate, onSpeakMessage, seedDraft, onSeedConsumed,
+  userName, onMcqSelect, onFeedback, onSectionAction,
 }: {
   messages: ChatMessage[];
   onSend: (text: string) => void;
@@ -123,6 +124,10 @@ export default function ChatView({
   onSpeakMessage: (text: string) => void;
   seedDraft: string | null;
   onSeedConsumed: () => void;
+  userName?: string | null;
+  onMcqSelect?: (msg: ChatMessage, optionId: string) => void;
+  onFeedback?: (msgId: string, sentiment: 'positive' | 'negative') => void;
+  onSectionAction?: (section: string) => void;
 }) {
   const [draft, setDraft] = useState('');
   const [attachErr, setAttachErr] = useState<string | null>(null);
@@ -199,8 +204,8 @@ export default function ChatView({
             <motion.div className="chat-welcome"
               initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.18, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}>
-              <h1 className="chat-hello">Hello, Rahul</h1>
-              <p className="chat-sub">How can I help you today?</p>
+              <h1 className="chat-hello">Hello{userName ? `, ${userName.split(' ')[0]}` : ''}</h1>
+              <p className="chat-sub">I&apos;m Aarogya, your hospital assistant. How can I help you today?</p>
             </motion.div>
           )}
           <div className="orb-state-row" aria-live="polite">
@@ -231,8 +236,39 @@ export default function ChatView({
               </motion.div>
             ) : (
               <motion.div key={m.id} initial={{ opacity: 0, y: 16, scale: 0.97, filter: 'blur(4px)' }} animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }} transition={{ type: 'spring', stiffness: 300, damping: 28, mass: 0.75 }} className="row-ai">
-                <div className={`ai-body ${m.kind === 'error' ? 'ai-body--error' : ''}`}>
+                <div className={`ai-body ${m.kind === 'error' ? 'ai-body--error' : ''} ${m.emergency ? 'ai-body--emergency' : ''}`}>
                   <RichText text={m.text} />
+                  {m.emergency && (
+                    <p className="h-emergency-banner" role="alert"><Siren size={14} aria-hidden /> Urgent guidance above — please follow it now. Emergency is open 24x7.</p>
+                  )}
+                  {m.mcq && (
+                    <div className="h-mcq" aria-label="Question options">
+                      <p className="h-mcq-q">{m.mcq.question} <span className="field-hint">({m.mcq.stepIndex + 1} of {m.mcq.totalSteps})</span></p>
+                      <div className="h-mcq-options">
+                        {m.mcq.options.map((o) => (
+                          <button
+                            key={o.id} type="button"
+                            className={`h-mcq-option ${m.mcq!.selectedId === o.id ? 'h-mcq-option--selected' : ''}`}
+                            disabled={busy || m.mcq!.selectedId === o.id}
+                            aria-pressed={m.mcq!.selectedId === o.id}
+                            onClick={() => onMcqSelect?.(m, o.id)}
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                      </div>
+                      {m.mcq.selectedId && <p className="field-hint">Answer recorded — tap a different option above to change it.</p>}
+                    </div>
+                  )}
+                  {!!m.actions?.length && (
+                    <div className="h-action-chips">
+                      {m.actions.map((a) => (
+                        <button key={a.section} type="button" className="btn btn--secondary btn--sm" onClick={() => onSectionAction?.(a.section)}>
+                          {a.label} <ArrowRight size={13} aria-hidden />
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {busy && m.id === lastAssistantId && m.text.trim() && <span className="stream-pulse" aria-hidden />}
                   {(m.tools?.length || m.retrievedMemoryIds?.length) ? (
                     <p className="ai-meta">
@@ -251,6 +287,18 @@ export default function ChatView({
                         <Volume2 size={13} /><span>Listen</span>
                       </button>
                     )}
+                    {m.eventId && onFeedback && (
+                      <>
+                        <button type="button" className={`msg-action ${m.feedback === 'positive' ? 'msg-action--on' : ''}`} aria-pressed={m.feedback === 'positive'}
+                          onClick={() => onFeedback(m.id, 'positive')} aria-label="Helpful response">
+                          <ThumbsUp size={13} /><span>{m.feedback === 'positive' ? 'Thanks' : 'Helpful'}</span>
+                        </button>
+                        <button type="button" className={`msg-action ${m.feedback === 'negative' ? 'msg-action--on-bad' : ''}`} aria-pressed={m.feedback === 'negative'}
+                          onClick={() => onFeedback(m.id, 'negative')} aria-label="Not helpful response">
+                          <ThumbsDown size={13} /><span>{m.feedback === 'negative' ? 'Noted' : 'Not helpful'}</span>
+                        </button>
+                      </>
+                    )}
                     {m.id === lastAssistantId && !busy && (
                       <button type="button" className="msg-action" onClick={onRegenerate} aria-label="Regenerate response">
                         <RotateCcw size={13} /><span>Regenerate</span>
@@ -263,7 +311,7 @@ export default function ChatView({
           </AnimatePresence>
 
           {showTyping && (
-            <div className="row-ai" role="status" aria-label="VICTUS is thinking">
+            <div className="row-ai" role="status" aria-label="Aarogya is thinking">
               <span className="vi-thinking">
                 <span className="vi-thinking-mark" aria-hidden><Sparkles size={13} /></span>
                 <span className="think-dots" aria-hidden><i /><i /><i /></span>
@@ -318,7 +366,7 @@ export default function ChatView({
           <button type="button" className="orb-icon-btn" onClick={() => fileRef.current?.click()} aria-label="Attach a document" title="Attach document">
             <Paperclip size={17} />
           </button>
-          <label className="visually-hidden" htmlFor="chat-input">Message VICTUS</label>
+          <label className="visually-hidden" htmlFor="chat-input">Message Aarogya</label>
           <textarea
             id="chat-input" ref={areaRef} value={draft} rows={1}
             onChange={(e) => { setDraft(e.target.value); autosize(); }}
@@ -330,7 +378,7 @@ export default function ChatView({
                 e.preventDefault(); submit();
               }
             }}
-            placeholder="Message VICTUS…" autoComplete="off"
+            placeholder="Message Aarogya…" autoComplete="off"
           />
           {voice.speaking ? (
             <button type="button" className="orb-icon-btn orb-icon-btn--accent" onClick={onInterruptSpeech} aria-label="Interrupt VICTUS speech" title="Interrupt speech">
@@ -357,6 +405,7 @@ export default function ChatView({
           {!recOk ? ' · Voice input needs Chrome/Edge on desktop' : ''}
           {settings.configured ? '' : ' · Local mode: connect a model in Settings for full answers.'}
         </p>
+        <p className="medical-note" role="note">Medical disclaimer: Aarogya provides hospital information only and cannot diagnose illness or prescribe medicines. For serious symptoms, please contact Emergency (24x7) or visit the hospital.</p>
       </div>
     </div>
   );

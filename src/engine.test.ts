@@ -13,10 +13,10 @@ const ctx = (over: Partial<IntentContext> = {}): IntentContext => ({
 });
 
 describe('TEST 1 — Who are you?', () => {
-  it('introduces VICTUS as Rahul personal assistant with truthful model info', () => {
+  it('introduces Aarogya hospital assistant with truthful model info', () => {
     const r = handleLocalIntent('Who are you?', ctx());
     expect(r?.text).toContain('VICTUS');
-    expect(r?.text).toContain("Rahul Vaishnav's personal AI assistant");
+    expect(r?.text).toContain('AarogyaCare');
     expect(r?.text).toContain('Not configured');
   });
   it('reports configured model exactly (TEST 8)', () => {
@@ -106,7 +106,7 @@ describe('calculator tool', () => {
 describe('identity edge cases', () => {
   it('does not claim self-creation', () => {
     const r = handleLocalIntent('Who created you?', ctx());
-    expect(r?.text).toContain('built for Rahul Vaishnav');
+    expect(r?.text).toContain('AarogyaCare');
   });
   it('answers memory-how-it-works with real count', () => {
     const r = handleLocalIntent('How does your memory work?', ctx());

@@ -1,18 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Sparkles, SquarePen, Search, Mic, ImagePlus, Clapperboard,
   Settings as SettingsIcon, Trash2, Pencil, Check, X, PanelLeft,
+  HeartPulse, ClipboardList, CalendarCheck2, Stethoscope, Building2, Pill, CalendarDays,
+  LayoutDashboard, BarChart3, LogIn, LogOut, ShieldCheck,
 } from 'lucide-react';
 import type { Conversation } from '../types';
+import type { HospitalUser } from '../hospital/types';
 
-/* Primary navigation stays minimal (ChatGPT-style): branding, New Chat,
-   search, recent chats, Profile, Settings. Secondary surfaces (Memory,
-   Graph, Library, Tools, MCP, Skills) remain fully functional and reachable
-   from Settings → Privacy & Data → Data Management. */
+/* Navigation: hospital services first (chat, registration, appointments,
+   doctors, info, pharmacy), then role-based account panels, then the legacy
+   VICTUS tools (voice/image/video) and conversation history. Backend routes
+   enforce roles; this sidebar only mirrors them for display. */
 export type MainSection =
   | 'chat' | 'library' | 'skills' | 'mcp' | 'tools' | 'memory' | 'graph' | 'settings' | 'profile'
-  | 'voice' | 'image' | 'video';
+  | 'voice' | 'image' | 'video'
+  | 'login' | 'register' | 'book-appointment' | 'doctors' | 'hospital-info' | 'pharmacy'
+  | 'my-appointments' | 'patient-dashboard' | 'doctor-dashboard' | 'admin-dashboard' | 'analytics';
 
 function groupLabel(at: number): string {
   const now = new Date();
@@ -29,7 +34,7 @@ const GROUP_ORDER = ['Today', 'Yesterday', 'Previous 7 Days', 'Older'];
 
 export default function Sidebar({
   section, onSection, conversations, activeId, onSelect, onNewChat, onRename, onDeleteRequest,
-  collapsed, onToggleCollapse, mobileOpen, onCloseMobile,
+  collapsed, onToggleCollapse, mobileOpen, onCloseMobile, user, onLogout,
 }: {
   section: MainSection;
   onSection: (s: MainSection) => void;
@@ -43,6 +48,8 @@ export default function Sidebar({
   onToggleCollapse: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  user?: HospitalUser | null;
+  onLogout?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -77,6 +84,16 @@ export default function Sidebar({
   const pick = (s: MainSection) => { onSection(s); onCloseMobile(); };
   const selectConv = (id: string) => { onSelect(id); onCloseMobile(); };
 
+  const NavItem = ({ id, icon, label }: { id: MainSection; icon: ReactNode; label: string }) => (
+    <button type="button" className={`sidebar-nav-item ${section === id ? 'sidebar-nav-item--active' : ''}`}
+      onClick={() => pick(id)} aria-current={section === id ? 'page' : undefined} title={label}>
+      {icon}<span className="sidebar-label">{label}</span>
+    </button>
+  );
+
+  const GroupLabel = ({ children }: { children: ReactNode }) =>
+    collapsed ? null : <p className="sidebar-group-label" style={{ marginTop: 10 }}>{children}</p>;
+
   return (
     <>
       <AnimatePresence>
@@ -87,11 +104,11 @@ export default function Sidebar({
       </AnimatePresence>
       <aside
         className={`sidebar ${collapsed ? 'sidebar--collapsed' : ''} ${mobileOpen ? 'sidebar--mobile-open' : ''}`}
-        aria-label="VICTUS navigation"
+        aria-label="AarogyaCare navigation"
       >
         <div className="sidebar-brand">
-          <span className="brand-mark brand-mark--sm" aria-hidden><Sparkles size={16} /></span>
-          <span className="sidebar-brand-name">VICTUS</span>
+          <span className="brand-mark brand-mark--sm" aria-hidden><HeartPulse size={16} /></span>
+          <span className="sidebar-brand-name">AarogyaCare</span>
           <button type="button" className="icon-btn sidebar-collapse-btn" onClick={onToggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand' : 'Collapse'}>
             <PanelLeft size={16} />
@@ -108,19 +125,30 @@ export default function Sidebar({
             <kbd className="sidebar-kbd" aria-hidden>Ctrl+Shift+O</kbd>
           </button>
 
-          <nav className="sidebar-nav" aria-label="Assistant tools">
-            <button type="button" className={`sidebar-nav-item ${section === 'voice' ? 'sidebar-nav-item--active' : ''}`}
-              onClick={() => pick('voice')} aria-current={section === 'voice' ? 'page' : undefined} title="Voice Assistant">
-              <Mic size={17} aria-hidden /><span className="sidebar-label">Voice Assistant</span>
-            </button>
-            <button type="button" className={`sidebar-nav-item ${section === 'image' ? 'sidebar-nav-item--active' : ''}`}
-              onClick={() => pick('image')} aria-current={section === 'image' ? 'page' : undefined} title="Image Studio">
-              <ImagePlus size={17} aria-hidden /><span className="sidebar-label">Image Studio</span>
-            </button>
-            <button type="button" className={`sidebar-nav-item ${section === 'video' ? 'sidebar-nav-item--active' : ''}`}
-              onClick={() => pick('video')} aria-current={section === 'video' ? 'page' : undefined} title="Video Studio">
-              <Clapperboard size={17} aria-hidden /><span className="sidebar-label">Video Studio</span>
-            </button>
+          <nav className="sidebar-nav" aria-label="Hospital services">
+            <GroupLabel>Hospital</GroupLabel>
+            <NavItem id="book-appointment" icon={<CalendarCheck2 size={17} aria-hidden />} label="Book Appointment" />
+            <NavItem id="register" icon={<ClipboardList size={17} aria-hidden />} label="Patient Registration" />
+            <NavItem id="doctors" icon={<Stethoscope size={17} aria-hidden />} label="Doctor Directory" />
+            <NavItem id="hospital-info" icon={<Building2 size={17} aria-hidden />} label="Hospital Information" />
+            <NavItem id="pharmacy" icon={<Pill size={17} aria-hidden />} label="Pharmacy & Medicines" />
+            <NavItem id="my-appointments" icon={<CalendarDays size={17} aria-hidden />} label="My Appointments" />
+
+            <GroupLabel>Assistant tools</GroupLabel>
+            <NavItem id="voice" icon={<Mic size={17} aria-hidden />} label="Voice Assistant" />
+            <NavItem id="image" icon={<ImagePlus size={17} aria-hidden />} label="Image Studio" />
+            <NavItem id="video" icon={<Clapperboard size={17} aria-hidden />} label="Video Studio" />
+
+            <GroupLabel>Account</GroupLabel>
+            {!user && <NavItem id="login" icon={<LogIn size={17} aria-hidden />} label="Sign in" />}
+            {user?.role === 'patient' && <NavItem id="patient-dashboard" icon={<LayoutDashboard size={17} aria-hidden />} label="Patient Dashboard" />}
+            {user?.role === 'doctor' && <NavItem id="doctor-dashboard" icon={<LayoutDashboard size={17} aria-hidden />} label="Doctor Dashboard" />}
+            {user?.role === 'admin' && (
+              <>
+                <NavItem id="admin-dashboard" icon={<ShieldCheck size={17} aria-hidden />} label="Admin Dashboard" />
+                <NavItem id="analytics" icon={<BarChart3 size={17} aria-hidden />} label="Chatbot Analytics" />
+              </>
+            )}
           </nav>
 
           {!collapsed && (
@@ -155,6 +183,7 @@ export default function Sidebar({
                           <>
                             <button type="button" className="sidebar-conv-main" onClick={() => selectConv(c.id)}
                               aria-current={c.id === activeId && section === 'chat' ? 'true' : undefined} title={c.title}>
+                              <Sparkles size={12} aria-hidden style={{ flex: 'none', opacity: 0.55 }} />
                               <span className="sidebar-conv-title">{c.title}</span>
                             </button>
                             <span className="sidebar-conv-actions">
@@ -179,6 +208,22 @@ export default function Sidebar({
         </div>
 
         <div className="sidebar-foot">
+          {user ? (
+            <div className="sidebar-user-row">
+              <span className="sidebar-avatar" aria-hidden>{user.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('')}</span>
+              {!collapsed && (
+                <span className="sidebar-user-text">
+                  <strong>{user.name}</strong>
+                  <small>{user.role === 'admin' ? 'Administrator' : user.role === 'doctor' ? 'Doctor' : 'Patient'}</small>
+                </span>
+              )}
+              {onLogout && (
+                <button type="button" className="icon-btn" onClick={onLogout} aria-label="Sign out" title={`Sign out (${user.email})`}>
+                  <LogOut size={15} />
+                </button>
+              )}
+            </div>
+          ) : null}
           <button type="button" className={`sidebar-nav-item ${section === 'profile' ? 'sidebar-nav-item--active' : ''}`}
             onClick={() => pick('profile')} aria-current={section === 'profile' ? 'page' : undefined} title="Profile">
             <span className="sidebar-avatar" aria-hidden>RV</span><span className="sidebar-label">Profile</span>

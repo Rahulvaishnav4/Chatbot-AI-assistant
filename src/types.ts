@@ -36,6 +36,19 @@ export interface GraphEdge {
   label: string;
 }
 
+export interface McqOption { id: string; label: string }
+
+export interface McqState {
+  flowId: string;
+  topic: string;
+  stepIndex: number;
+  totalSteps: number;
+  question: string;
+  options: McqOption[];
+  /** set once the user picks (or changes) an answer on this question */
+  selectedId?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -44,6 +57,15 @@ export interface ChatMessage {
   tools?: string[];
   retrievedMemoryIds?: string[];
   kind?: 'greeting' | 'answer' | 'tool' | 'memory' | 'error' | 'info';
+  /** clickable MCQ symptom-intake question attached to this reply */
+  mcq?: McqState;
+  /** user feedback on this response (analytics event id when server-backed) */
+  feedback?: 'positive' | 'negative';
+  eventId?: string;
+  /** serious-symptom emergency guidance styling */
+  emergency?: boolean;
+  /** deep-link chips rendered under the reply (label → app section) */
+  actions?: { label: string; section: string }[];
 }
 
 export interface ProviderPreset {

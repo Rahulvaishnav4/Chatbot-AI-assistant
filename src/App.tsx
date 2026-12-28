@@ -20,8 +20,16 @@ import { ImageStudioView, VideoStudioView } from './components/StudioViews';
 import VoiceAssistantView from './components/VoiceAssistantView';
 import { MediaPanel, ActionSheet, type MediaPanelState, type ActionSheetState } from './components/MediaPanel';
 import { ConfirmDialog, ErrorBoundary } from './components/ui';
+import { hospitalApi } from './hospital/api';
+import { advanceLocalMcq, localHospitalAnswer, startGenericLocalMcq, startLocalMcq, type LocalMcqSession } from './hospital/localEngine';
+import { useHospitalSession } from './hospital/useHospitalSession';
+import AuthView from './hospital/AuthView';
+import { AppointmentForm, PatientRegistrationForm } from './hospital/Forms';
+import { DoctorDirectory, HospitalInfoView, MyAppointmentsView, PharmacyView } from './hospital/PublicViews';
+import { DoctorDashboard, PatientDashboard } from './hospital/Dashboards';
+import { AdminDashboard, AnalyticsView } from './hospital/Admin';
 
-const VOICE_INTRO = "Hey, I'm VICTUS, Rahul's personal AI assistant. How can I help you?";
+const VOICE_INTRO = "Hey, I'm Aarogya, the AI assistant of AarogyaCare Hospital. How can I help you today?";
 
 const IDLE_STATS: RuntimeStats = {
   lastLatencyMs: null, lastStatus: 'idle', lastError: null, lastUsage: null,
@@ -73,6 +81,12 @@ export default function App() {
   useEffect(() => {
     if (saveHistoryRef.current) save('activeConversationId', activeId);
   }, [activeId]);
+
+  /* hospital layer: session (role), public snapshot, API availability */
+  const hosp = useHospitalSession();
+  const hospRef = useRef(hosp); hospRef.current = hosp;
+  const localMcqRef = useRef<LocalMcqSession | null>(null);
+  const importedForUserRef = useRef<string | null>(null);
 
   const [memories, setMemories] = useStoredState<Memory[]>('memories', SEED_MEMORIES);
   const [nodes, setNodes] = useStoredState('nodes', SEED_NODES);
@@ -198,6 +212,16 @@ export default function App() {
   const memoriesRef = useRef(memories); memoriesRef.current = memories;
   const conversationsRef = useRef(conversations); conversationsRef.current = conversations;
   const activeIdRef = useRef(activeId); activeIdRef.current = activeId;
+  /* On sign-in, import this browser's existing chats into the server-side
+     per-user memory (once per account; server dedupes by conversation id). */
+  useEffect(() => {
+    const uidNow = hosp.user?.id;
+    if (uidNow && importedForUserRef.current !== uidNow) {
+      importedForUserRef.current = uidNow;
+      void hospitalApi.importConversations(conversationsRef.current.filter((c) => c.messages.length > 0)).catch(() => null);
+    }
+  }, [hosp.user?.id]);
+
   const busyRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const lastSpokenIdRef = useRef<string | null>(null);
@@ -256,6 +280,20 @@ export default function App() {
     const msg: ChatMessage = { id: uid(), role: 'assistant', text, at: Date.now(), ...extra };
     mutateActive((m) => [...m, msg]);
     return msg;
+  }, [mutateActive]);
+
+  /* Animated assistant reply outside send() (used by MCQ follow-ups). */
+  const pushReplyAnimated = useCallback(async (text: string, extra?: Partial<ChatMessage>) => {
+    const pid = uid();
+    mutateActive((m) => [...m, { id: pid, role: 'assistant' as const, text: '', at: Date.now(), ...extra }]);
+    await new Promise((r) => setTimeout(r, 240));
+    const lines = text.split(/(?<=\n)/);
+    let shown = '';
+    for (const line of lines) {
+      shown += line;
+      mutateActive((m) => m.map((x) => (x.id === pid ? { ...x, text: shown } : x)));
+      await new Promise((r) => setTimeout(r, Math.max(18, Math.min(90, line.length * 2.2))));
+    }
   }, [mutateActive]);
 
   const voice = useVoice(settings.voiceLang, settings.voiceName, settings.speechRate, {
@@ -454,6 +492,43 @@ export default function App() {
         }
       }
 
+      /* Hospital brain (server-grounded, role-aware) runs before generic
+         provider answers; explicit memory commands keep legacy handling. */
+      if (!local?.saveMemory && !local?.deleteCandidates) {
+        const hospRole = hospRef.current.user?.role ?? 'guest';
+        let hospHandled = false;
+        if (hospRef.current.apiOnline) {
+          try {
+            const hr = await hospitalApi.chat({ conversationId: activeIdRef.current, message: text });
+            if (!hr.fallthrough && hr.reply?.text) {
+              localMcqRef.current = null;
+              await respondAnimated(hr.reply.text + autoNote, {
+                kind: 'answer',
+                ...(hr.reply.mcq ? { mcq: hr.reply.mcq } : {}),
+                ...(hr.eventId ? { eventId: hr.eventId } : {}),
+                ...(hr.reply.emergency ? { emergency: true } : {}),
+                ...(hr.reply.actions ? { actions: hr.reply.actions } : {}),
+              });
+              setStats((s) => ({ ...s, lastLatencyMs: Math.round(performance.now() - t0), lastStatus: 'ready', lastError: null, lastUsage: null, streamingUsed: false, apiCheckedAt: Date.now(), apiReachable: true }));
+              hospHandled = true;
+            }
+          } catch { /* fall through to offline mirror / legacy engine */ }
+        }
+        if (!hospHandled) {
+          const mirror = localHospitalAnswer(hospRef.current.snapshot, text, hospRole);
+          if (mirror?.handled) {
+            localMcqRef.current = mirror.session ?? null;
+            await respondAnimated(mirror.text + autoNote, {
+              kind: mirror.emergency ? 'error' : 'answer',
+              ...(mirror.mcq ? { mcq: mirror.mcq } : {}),
+              ...(mirror.emergency ? { emergency: true } : {}),
+            });
+            hospHandled = true;
+          }
+        }
+        if (hospHandled) return;
+      }
+
       if (local?.saveMemory) {
         persistMemoryAndSyncGraph(local.saveMemory);
         await respondAnimated(local.text, { kind: 'memory' });
@@ -559,6 +634,76 @@ export default function App() {
   }, [docAnswerLocal, docContext, flashError, maybeAutoSave, mutateActive, nodes, persistMemoryAndSyncGraph, pushAssistant]);
 
   const sendRef = useRef(send); sendRef.current = send;
+
+  /* MCQ option click: records the choice (previous answers can be changed by
+     tapping another option, which restarts the flow from that step). */
+  const submitMcq = useCallback(async (msg: ChatMessage, optionId: string) => {
+    if (busyRef.current || !msg.mcq) return;
+    const mcq = msg.mcq;
+    if (mcq.selectedId === optionId) return;
+    const restartFromStep = mcq.selectedId ? mcq.stepIndex : undefined;
+    const label = mcq.options.find((o) => o.id === optionId)?.label || optionId;
+    mutateActive((m) => m.map((x) => (x.id === msg.id && x.mcq ? { ...x, mcq: { ...x.mcq, selectedId: optionId } } : x)));
+    mutateActive((m) => [...m, { id: uid(), role: 'user' as const, text: label, at: Date.now() }]);
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      let handled = false;
+      if (hospRef.current.apiOnline && !mcq.flowId.startsWith('local-')) {
+        try {
+          const r = await hospitalApi.chat({ conversationId: activeIdRef.current, message: '', mcqAction: { flowId: mcq.flowId, optionId, restartFromStep } });
+          if (!r.fallthrough && r.reply?.text) {
+            await pushReplyAnimated(r.reply.text, {
+              kind: 'answer',
+              ...(r.reply.mcq ? { mcq: r.reply.mcq } : {}),
+              ...(r.eventId ? { eventId: r.eventId } : {}),
+              ...(r.reply.emergency ? { emergency: true } : {}),
+            });
+            handled = true;
+          }
+        } catch { /* offline mirror below */ }
+      }
+      if (!handled) {
+        const snap = hospRef.current.snapshot;
+        const sess = localMcqRef.current;
+        if (snap && sess && sess.flowId === mcq.flowId && sess.topic === 'generic') {
+          if (optionId === 'other') {
+            await pushReplyAnimated('No problem — please describe your problem in your own words, and I will guide you to the right department. For anything urgent, Emergency is open 24x7.', { kind: 'answer' });
+          } else {
+            const started = startLocalMcq(optionId);
+            localMcqRef.current = started.session;
+            await pushReplyAnimated(started.answer.text, { kind: 'answer', ...(started.answer.mcq ? { mcq: started.answer.mcq } : {}) });
+          }
+          handled = true;
+        } else if (snap && mcq.topic !== 'generic') {
+          const session: LocalMcqSession = sess && sess.flowId === mcq.flowId
+            ? sess
+            : { flowId: mcq.flowId, topic: mcq.topic, stepIndex: restartFromStep ?? mcq.stepIndex, answers: {} };
+          const ans = advanceLocalMcq(snap, session, optionId, restartFromStep);
+          if (ans.handled) {
+            localMcqRef.current = ans.session ?? null;
+            await pushReplyAnimated(ans.text, { kind: 'answer', ...(ans.mcq ? { mcq: ans.mcq } : {}), ...(ans.emergency ? { emergency: true } : {}) });
+            handled = true;
+          }
+        } else if (snap && mcq.topic === 'generic' && optionId !== 'other') {
+          const started = startLocalMcq(optionId);
+          localMcqRef.current = started.session;
+          await pushReplyAnimated(started.answer.text, { kind: 'answer', ...(started.answer.mcq ? { mcq: started.answer.mcq } : {}) });
+          handled = true;
+        }
+      }
+      if (!handled) pushAssistant('This question session is no longer active. Please describe your problem again and I will restart the questions.', { kind: 'info' });
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, [mutateActive, pushAssistant, pushReplyAnimated]);
+
+  const handleFeedback = useCallback((msgId: string, sentiment: 'positive' | 'negative') => {
+    mutateActive((m) => m.map((x) => (x.id === msgId ? { ...x, feedback: sentiment } : x)));
+    const msg = conversationsRef.current.find((c) => c.id === activeIdRef.current)?.messages.find((x) => x.id === msgId);
+    if (msg?.eventId) void hospitalApi.feedbackResponse(msg.eventId, sentiment).catch(() => null);
+  }, [mutateActive]);
 
   const stopGeneration = useCallback(() => { abortRef.current?.abort(); }, []);
 
@@ -751,7 +896,7 @@ export default function App() {
   const memoryCount = memories.length;
   const headerTitle = section === 'chat'
     ? (activeConversation?.title ?? 'New conversation')
-    : { library: 'Library', skills: 'Skills', mcp: 'MCP Servers', tools: 'Tools', memory: 'Memory', graph: 'Knowledge Graph', settings: 'Settings', profile: 'Profile', voice: 'Voice Assistant', image: 'Image Studio', video: 'Video Studio' }[section];
+    : ({ library: 'Library', skills: 'Skills', mcp: 'MCP Servers', tools: 'Tools', memory: 'Memory', graph: 'Knowledge Graph', settings: 'Settings', profile: 'Profile', voice: 'Voice Assistant', image: 'Image Studio', video: 'Video Studio', login: 'Sign in', register: 'Patient Registration', 'book-appointment': 'Book Appointment', doctors: 'Doctor Directory', 'hospital-info': 'Hospital Information', pharmacy: 'Pharmacy & Medicines', 'my-appointments': 'My Appointments', 'patient-dashboard': 'Patient Dashboard', 'doctor-dashboard': 'Doctor Dashboard', 'admin-dashboard': 'Admin Dashboard', analytics: 'Chatbot Analytics' } as Record<string, string>)[section] || 'AarogyaCare';
 
   return (
     <div className="app-layout">
@@ -764,6 +909,8 @@ export default function App() {
         onRename={renameConversation} onDeleteRequest={setPendingDeleteConv}
         collapsed={collapsed} onToggleCollapse={() => setCollapsed((v) => !v)}
         mobileOpen={mobileOpen} onCloseMobile={() => setMobileOpen(false)}
+        user={hosp.user}
+        onLogout={() => { void hosp.logout(); setToast('Signed out. You are browsing as a guest.'); }}
       />
 
       <div className="main-col">
@@ -833,6 +980,10 @@ export default function App() {
               busy={busy} onStop={stopGeneration} onRegenerate={regenerate}
               onSpeakMessage={(t) => voice.speak(t)}
               seedDraft={seedDraft} onSeedConsumed={() => setSeedDraft(null)}
+              userName={hosp.user?.name ?? null}
+              onMcqSelect={(m, oid) => void submitMcq(m, oid)}
+              onFeedback={handleFeedback}
+              onSectionAction={(s) => setSection(s as MainSection)}
             />
           )}
           {section !== 'chat' && (
@@ -874,6 +1025,17 @@ export default function App() {
                       onInterruptSpeech={() => { voice.stopSpeaking(); if (voiceUi.conversation) void voiceRef.current.startListening(); }} />
                   </ErrorBoundary>
                 )}
+                {section === 'login' && <AuthView hosp={hosp} onNavigate={(s) => setSection(s)} />}
+                {section === 'register' && <PatientRegistrationForm hosp={hosp} onNavigate={(s) => setSection(s)} />}
+                {section === 'book-appointment' && <AppointmentForm hosp={hosp} onNavigate={(s) => setSection(s)} />}
+                {section === 'doctors' && <DoctorDirectory hosp={hosp} onNavigate={(s) => setSection(s)} />}
+                {section === 'hospital-info' && <HospitalInfoView hosp={hosp} />}
+                {section === 'pharmacy' && <PharmacyView hosp={hosp} />}
+                {section === 'my-appointments' && <MyAppointmentsView hosp={hosp} onNavigate={(s) => setSection(s)} />}
+                {section === 'patient-dashboard' && <PatientDashboard hosp={hosp} onNavigate={(s) => setSection(s)} />}
+                {section === 'doctor-dashboard' && <DoctorDashboard hosp={hosp} onNavigate={(s) => setSection(s)} />}
+                {section === 'admin-dashboard' && <AdminDashboard hosp={hosp} onNavigate={(s) => setSection(s)} />}
+                {section === 'analytics' && <AnalyticsView hosp={hosp} onNavigate={(s) => setSection(s)} />}
                 {section === 'image' && <ImageStudioView settings={settings} onSettings={setSettings} />}
                 {section === 'video' && <VideoStudioView settings={settings} onSettings={setSettings} />}
               </div>

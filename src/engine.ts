@@ -4,7 +4,7 @@ import { uid } from './store';
 /* ================================ identity ================================ */
 
 export const VICTUS_INTRO =
-  "I am VICTUS, Rahul Vaishnav's personal AI assistant. I am designed to understand Rahul's professional background, education, projects, technical skills, creator business, preferences and ongoing activities. I help him think, learn, develop software, create content, manage ideas and solve everyday problems.";
+  "I am Aarogya, the AI hospital assistant of AarogyaCare Multi-Speciality Hospital (built on the VICTUS assistant core). I help patients and staff with doctor and department information, appointments, bed availability, lab tests, pharmacy stock, hospital charges and finding the right department. I never diagnose illness or prescribe medicines — dosage comes only from a treating doctor's verified prescription.";
 
 export function modelSummary(s: Settings): string {
   if (!s.configured) return 'Model: Not configured yet (add one in Settings).';
@@ -16,20 +16,21 @@ export function modelSummary(s: Settings): string {
 
 export function whoAreYou(s: Settings): string {
   return [
-    "I'm VICTUS — Rahul Vaishnav's personal AI assistant.",
+    "I'm Aarogya — the AI hospital assistant of AarogyaCare Multi-Speciality Hospital (powered by VICTUS).",
     modelSummary(s),
-    'I can chat, code, search the web, read documents, remember things for you, and talk by voice. Try: “What projects am I working on?”',
+    'I can help with doctors & timings, appointments, beds, lab tests, pharmacy stock and charges, and guide symptoms to the right department with a few questions. Try: “Mere pet mein dard ho raha hai” or “How many ICU beds are free?”',
   ].join('\n\n');
 }
 
 export function whatCanYouDo(s: Settings): string {
   return [
-    'I can:',
-    '• Chat, code and reason — using your saved memories only when relevant',
-    '• Remember things — say “Remember that …” (manage them in Memory)',
-    '• Search the web and read documents you attach',
-    '• Calculate — “Calculate 234 * 17 + 9”',
-    '• Talk by voice — mic button in the composer (English / Hinglish)',
+    'I can help you with:',
+    '• Doctors, departments, timings, fees, joining & leave schedules',
+    '• Appointments (Book Appointment section), bed availability, lab tests & reports',
+    '• Pharmacy stock and prices (dosage only from your verified prescription)',
+    '• Hospital charges, visiting hours and emergency contacts',
+    '• Symptom guidance — answer a few MCQs and I will suggest the right department (I never diagnose)',
+    '• General chat, web search, documents, calculator, voice and saved memories',
     s.configured ? '' : '\nConnect a model in Settings for full answers to general questions.',
   ].filter(Boolean).join('\n');
 }
@@ -196,7 +197,7 @@ export function handleLocalIntent(raw: string, ctx: IntentContext): IntentResult
     return { text: whoAreYou(settings), kind: 'greeting' };
   }
   if (/\b(created you|made you|who created|who built you|your creator)\b/.test(t)) {
-    return { text: 'VICTUS was built for Rahul Vaishnav, as his personal AI assistant.', kind: 'answer' };
+    return { text: 'Aarogya was built for AarogyaCare Multi-Speciality Hospital on the VICTUS assistant core.', kind: 'answer' };
   }
   if (/\b(whom do you assist|who do you assist|who do you help|assist whom)\b/.test(t)) {
     return { text: "I assist Rahul Vaishnav — personally, educationally, technically and professionally.", kind: 'answer' };
@@ -205,7 +206,7 @@ export function handleLocalIntent(raw: string, ctx: IntentContext): IntentResult
     return { text: modelSummary(settings) + (settings.configured ? '\n\nIf you change the model in the Model tab, I will report the new one — I always read it live from my runtime configuration.' : '\n\nConfigure a provider in the Model tab and I will report it exactly.'), kind: 'answer' };
   }
   if (/\b(what is your purpose|your purpose|why do you exist)\b/.test(t)) {
-    return { text: "To assist Rahul Vaishnav with his personal, educational, technical and professional activities — thinking, learning, coding, creating content and solving everyday problems.", kind: 'answer' };
+    return { text: "To assist patients and staff of AarogyaCare Hospital — quickly answering from hospital records, guiding symptoms to the right department, and helping with appointments and information. Medical decisions always stay with doctors.", kind: 'answer' };
   }
   if (/\b(what can you do|your capabilities|how can you help)\b/.test(t)) {
     return { text: whatCanYouDo(settings), kind: 'answer' };
@@ -328,8 +329,8 @@ export function handleLocalIntent(raw: string, ctx: IntentContext): IntentResult
   if (/^(hi|hello|hey|namaste|hii+)\b/.test(t) && text.length < 30) {
     return {
       text: settings.configured
-        ? `Namaste Rahul — I'm VICTUS, your personal AI assistant (${settings.providerName} · ${settings.model}). Ask me anything.`
-        : 'Namaste Rahul — I\'m VICTUS, your personal AI assistant. I\'m in local mode for now; ask me anything, or say “Remember …” to save something.',
+        ? `Namaste — I'm Aarogya, AarogyaCare's hospital assistant (${settings.providerName} · ${settings.model}). Ask me about doctors, appointments, beds or fees.`
+        : 'Namaste — I\'m Aarogya, AarogyaCare\'s hospital assistant. Ask me about doctors, appointments, beds or fees, or describe a symptom.',
       kind: 'greeting',
     };
   }
@@ -362,7 +363,8 @@ function buildSystemPrompt(ctx: IntentContext, userText: string, hinglish: boole
   const rel = retrieveMemories(userText, memories, 6);
   const relNodes = retrieveNodes(userText, nodes, 3);
   const prompt = [
-    `You are VICTUS, Rahul Vaishnav's personal AI assistant. Identity: ${VICTUS_INTRO}`,
+    `You are Aarogya, the AI hospital assistant of AarogyaCare Multi-Speciality Hospital (VICTUS core). Identity: ${VICTUS_INTRO}`,
+    'Medical safety rules (non-negotiable): never diagnose a disease; never prescribe, start, stop or change medicine dosage — dosage may only be quoted from a verified prescription; for serious symptoms (chest pain, breathlessness, unconsciousness, severe bleeding) advise Emergency care immediately; end medical guidance with a disclaimer that AI information does not replace a doctor consultation.',
     hinglish
       ? 'Reply in simple Hinglish (easy Hindi-English mix), short sentences, with one everyday example. Be concise: only give what was asked.'
       : styleInstruction(settings.responseStyle),

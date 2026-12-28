@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:api": "node server/smoke.mjs",
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
