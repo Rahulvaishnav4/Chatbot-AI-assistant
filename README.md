@@ -128,7 +128,7 @@ All list endpoints are paginated (`?page=&limit=`) with search/filter support.
 
 `GET /health` · `POST /auth/login`, `GET /auth/me`, `POST /auth/logout` · `GET /public/snapshot` (salary-free) · `GET /doctors`, `GET /medicines`, `GET /labs`, `GET /rooms`, `GET /hospital` · `POST /patients/register`, `GET /patients` (scoped) · `POST /appointments`, `GET /appointments` (scoped), `GET /appointments/slots`, `GET /appointments/track`, `PATCH /appointments/:id/status` · `GET /prescriptions/mine`, `GET /billing/mine`, `PATCH /doctor/me/availability` · `POST /feedback`, `POST /contact`, `POST /feedback/response` · `POST /chat` (returns `{fallthrough}` for non-hospital topics so the legacy engine answers), `GET/DELETE /conversations`, `POST /conversations/import` · Admin: `GET /admin/overview`, CRUD `/admin/doctors|departments|medicines`, `GET/PATCH /admin/users`, `GET /admin/billing`, `GET /admin/analytics`, `PATCH /admin/analytics/:id/review`, `GET /admin/export/{patients|appointments|feedback|contact|all}.xlsx`, `GET /admin/audit-logs`.
 
-The same router (`server/router.mjs`) is mounted by Vite in dev/preview and by `api/[...path].mjs` on Vercel — one audited code path everywhere.
+The same router (`server/router.mjs`) is mounted by Vite in dev/preview and by `api/[...path].js` on Vercel — one audited code path everywhere. (`vercel.json`'s SPA fallback explicitly excludes `/api/*` so API POSTs can never be rewritten to the static index — that exclusion is what prevents 405s on Vercel.)
 
 ---
 
